@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#09070d">
+<title>SANYA — A Close-Up 3D ASCII Peony Bouquet</title>
+<style>
+  :root{
+    --ink:#09070d; --plum:#21121d; --wine:#6e3048; --rose:#bd7189;
+    --blush:#e6adbd; --cream:#f1d9d4; --sage:#819783;
+  }
+  *{box-sizing:border-box}
+  html,body{width:100%;height:100%;margin:0;overflow:hidden;background:var(--ink)}
+  body{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:var(--blush)}
+  #scene{
+    position:relative;width:100vw;height:100vh;overflow:hidden;isolation:isolate;
+    background:radial-gradient(ellipse at 50% 43%,#261522 0%,#140d17 37%,#0b080e 69%,#050408 100%);
+  }
+  #scene::before{
+    content:"";position:absolute;inset:0;pointer-events:none;z-index:0;
+    background:radial-gradient(ellipse at 50% 53%,transparent 35%,rgba(2,1,5,.48) 100%);
+  }
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;z-index:1}
+  canvas.dragging{cursor:grabbing}
+  .heading{
+    position:absolute;z-index:2;top:17px;left:12px;right:12px;text-align:center;
+    color:#bd91a2;font-size:clamp(9px,1.15vw,12px);letter-spacing:.24em;
+    text-shadow:0 1px 12px rgba(188,103,139,.28);pointer-events:none;
+  }
+  .controls{position:absolute;z-index:3;right:16px;top:14px;display:flex;gap:8px}
+  button{
+    border:1px solid rgba(203,139,160,.34);background:rgba(24,15,25,.76);
+    color:#e4bdc8;border-radius:20px;padding:8px 13px;
+    font:10px ui-monospace,monospace;letter-spacing:.11em;cursor:pointer;
+    backdrop-filter:blur(8px);transition:background .2s,border-color .2s,transform .2s;
+  }
+  button:hover{background:rgba(72,38,57,.88);border-color:rgba(231,169,189,.65);transform:translateY(-1px)}
+  button:focus-visible{outline:2px solid #e6adbd;outline-offset:3px}
+  .footer{position:absolute;z-index:2;bottom:20px;left:0;right:0;text-align:center;pointer-events:none}
+  .name{
+    font-size:clamp(30px,5.2vw,56px);font-weight:800;letter-spacing:.25em;
+    padding-left:.25em;color:#e7a9bb;
+    text-shadow:0 0 9px rgba(217,136,162,.28),0 0 28px rgba(139,65,93,.30);
+  }
+  .caption{margin-top:5px;color:#cba0ad;font-size:clamp(9px,1.08vw,12px);letter-spacing:.25em}
+  .hint{
+    position:absolute;z-index:2;bottom:7px;left:0;right:0;text-align:center;
+    color:#816c7c;font-size:9px;letter-spacing:.12em;pointer-events:none;
+  }
+  @media(max-width:650px){
+    .controls{top:43px;right:10px}.heading{top:15px;font-size:9px}
+    .footer{bottom:24px}.hint{font-size:8px;padding:0 8px}
+  }
+  @media(prefers-reduced-motion:reduce){button{transition:none}}
+</style>
+</head>
+<body>
+<div id="scene">
+  <div class="heading">✦ &nbsp; A LITTLE GARDEN FOR SANYA &nbsp; ✦</div>
+  <div class="controls">
+    <button id="bloom" type="button">REBLOOM</button>
+    <button id="reset" type="button">RESET VIEW</button>
+  </div>
+  <canvas id="art" aria-label="A close-up three-dimensional ASCII bouquet of full blooming peonies, with a satin ribbon and SANYA wrapped around it"></canvas>
+  <div class="footer">
+    <div class="name">SANYA</div>
+    <div class="caption">✦ &nbsp; MADE WITH LOVE &nbsp; ✦</div>
+  </div>
+  <div class="hint">DRAG TO ROTATE &nbsp; • &nbsp; SCROLL TO ZOOM &nbsp; • &nbsp; PRESS R TO RESET</div>
+</div>
+<script>
+(() => {
+  'use strict';
+  const canvas = document.getElementById('art');
+  const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+  if (!ctx) return;
+
+  // Restrained botanical palette: wine, antique rose, blush, champagne and sage.
+  const petal = ['#64283f','#873b58','#ac5270','#ce7891','#e5a5b5','#f2cbd2','#fae5e3'];
+  const foliage = ['#183b2d','#285540','#3f7253','#789477'];
+  const gold = ['#c99a61','#e6bd83','#fff0cf'];
+  const glyphs = '.,:;*+xX%@#';
+  const clamp = (v,lo,hi) => Math.max(lo,Math.min(hi,v));
+  const smooth = v => { v=clamp(v,0,1); return v*v*(3-2*v); };
+  const mix = (a,b,t) => a+(b-a)*t;
+
+  let W=0,H=0,DPR=1, yaw=-.13, pitch=.08, zoom=1;
+  let dragging=false,lastPointer={x:0,y:0};
+  let start=performance.now(), bloomEpoch=0, lastFrame=0, elapsed=0;
+  let stars=[],floaters=[],items=[];
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const flowers = [
+    {x:-.98,y:.99,z:.18,r:.88,phase:.2,delay:0,stemX:-.30},
+    {x:0,y:1.34,z:-.22,r:1.04,phase:1.8,delay:.48,stemX:-.10},
+    {x:.98,y:.98,z:.12,r:.91,phase:3.8,delay:.96,stemX:.22},
+    {x:-.51,y:.34,z:.55,r:.76,phase:2.7,delay:1.40,stemX:-.38},
+    {x:.52,y:.32,z:.58,r:.78,phase:4.9,delay:1.82,stemX:.34}
+  ];
+  const originalFlowers = flowers.map(f => ({...f}));
+  const nameLoops = [
+    {y:-.91,radius:1.70,phase:0},
+    {y:-.13,radius:1.80,phase:1.5},
+    {y:.66,radius:1.70,phase:3.0}
+  ];
+
+  function resize(){
+    DPR=Math.min(window.devicePixelRatio||1,1.5);
+    W=window.innerWidth; H=window.innerHeight;
+    canvas.width=Math.round(W*DPR); canvas.height=Math.round(H*DPR);
+    canvas.style.width=W+'px'; canvas.style.height=H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    stars=Array.from({length:Math.min(115,Math.floor(W*H/8500))},()=>({
+      x:Math.random()*W,y:Math.random()*H,r:.45+Math.random()*1.05,p:Math.random()*Math.PI*2
+    }));
+  }
+  window.addEventListener('resize',resize,{passive:true}); resize();
+
+  function rotate3D(p){
+    const cy=Math.cos(yaw),sy=Math.sin(yaw),cx=Math.cos(pitch),sx=Math.sin(pitch);
+    const x=p.x*cy-p.z*sy, z=p.x*sy+p.z*cy;
+    return {x,y:p.y*cx-z*sx,z:p.y*sx+z*cx};
+  }
+  function project(p){
+    const q=rotate3D(p), focal=Math.min(W,H)*1.16;
+    const camera=6.45/zoom, den=Math.max(2.25,camera-q.z), scale=focal/den;
+    return {x:W*.5+q.x*scale,y:H*.485-q.y*scale,scale,z:q.z};
+  }
+  function glyph(p,ch,color,size=13,alpha=1){
+    const q=project(p);
+    if(q.x < -24 || q.x > W+24 || q.y < -24 || q.y > H+24) return;
+    items.push({x:q.x,y:q.y,z:q.z,ch,color,size:clamp(size*q.scale/105,8,18),alpha});
+  }
+  function bezier(a,b,c,d,t){
+    const u=1-t;
+    return {
+      x:u*u*u*a.x+3*u*u*t*b.x+3*u*t*t*c.x+t*t*t*d.x,
+      y:u*u*u*a.y+3*u*u*t*b.y+3*u*t*t*c.y+t*t*t*d.y,
+      z:u*u*u*a.z+3*u*u*t*b.z+3*u*t*t*c.z+t*t*t*d.z
+    };
+  }
+
+  function drawStem(f,now,grow){
+    const base={x:f.stemX,y:-2.18,z:-.05+f.z*.12};
+    const end={x:f.x,y:f.y-f.r*.27,z:f.z};
+    const b={x:base.x+(f.x-base.x)*.15,y:-1.18,z:base.z+.08};
+    const c={x:f.x-(f.x-base.x)*.12,y:f.y-.35,z:f.z};
+    const total=Math.floor(grow*25);
+    for(let i=0;i<=total;i++){
+      const u=i/25, p=bezier(base,b,c,end,u);
+      const sw=(reduceMotion?0:Math.sin(now*.9+f.phase))*.025;
+      p.x+=sw*u;
+      glyph(p,i%5===0?'/':(i%3===0?'|':'\\'),foliage[i%foliage.length],15);
+    }
+    // Leaves unfold from the rising stem, with only a few glyphs per leaf.
+    [[.39,-1],[.65,1],[.79,-1]].forEach(([u,side],j)=>{
+      if(grow<u*.88) return;
+      const p=bezier(base,b,c,end,u), open=smooth((grow-u*.62)/.30);
+      const length=(.16+.35*open), dy=side<0?.13:-.10;
+      for(let k=0;k<4;k++){
+        const v=(k+1)/4;
+        glyph({x:p.x+side*length*v,y:p.y+dy*v,z:p.z+.025},
+          side<0?(k===3?'<':'/'):(k===3?'>':'\\'),foliage[(j+k)%foliage.length],14);
+      }
+      glyph({x:p.x,y:p.y,z:p.z+.03},'~','#91a187',11);
+    });
+  }
+
+  function drawBud(head,f,open,now){
+    const radius=.07+.15*open;
+    for(let i=0;i<11;i++){
+      const a=i*Math.PI*2/11+now*.08;
+      const p={x:head.x+Math.cos(a)*radius,y:head.y+Math.sin(a)*radius*.72,z:head.z+.04};
+      glyph(p,i%3===0?'*':'o',i%3===0?petal[2]:foliage[2],14);
+    }
+    glyph({x:head.x,y:head.y,z:head.z+.07},'@',petal[3],14);
+  }
+
+  function drawFlower(f,index,now){
+    const local=Math.max(0,now-bloomEpoch-f.delay);
+    const grow=smooth(local/2.65);
+    const open=smooth((local-1.95)/2.85);
+    const breathing=1+(reduceMotion?0:Math.sin(now*1.3+f.phase))*.012;
+    const sway=(reduceMotion?0:Math.sin(now*.82+f.phase))*.022;
+    const base={x:f.stemX,y:-2.18,z:-.05+f.z*.12};
+    const end={x:f.x,y:f.y-f.r*.27,z:f.z};
+    const b={x:base.x+(f.x-base.x)*.15,y:-1.18,z:base.z+.08};
+    const c={x:f.x-(f.x-base.x)*.12,y:f.y-.35,z:f.z};
+    const head=bezier(base,b,c,end,grow); head.x+=sway*grow;
+    drawStem(f,now,grow);
+    if(open < .97) drawBud(head,f,open,now);
+
+    // Four ruffled ASCII petal tiers. Sampling is deliberately economical for smooth frames.
+    const tiers=[
+      {n:15,len:.82,w:.34,depth:-.045},
+      {n:13,len:.69,w:.30,depth:.015},
+      {n:11,len:.55,w:.255,depth:.070},
+      {n:9,len:.40,w:.205,depth:.125},
+      {n:7,len:.27,w:.16,depth:.175}
+    ];
+    tiers.forEach((tier,li)=>{
+      for(let i=0;i<tier.n;i++){
+        const a=i*Math.PI*2/tier.n+li*.205+f.phase*.07+Math.sin(now*.12+f.phase)*.012;
+        const reach=(.075+.925*open)*tier.len*f.r*breathing;
+        const width=(.08+.92*open)*tier.w*f.r;
+        for(let ri=1;ri<=5;ri++){
+          const u=ri/5, profile=Math.pow(Math.sin(Math.PI*u),.66);
+          for(let si=-1;si<=1;si++){
+            const side=si*.72*profile*width, radial=reach*u;
+            const p={
+              x:head.x+Math.cos(a)*radial-Math.sin(a)*side,
+              y:head.y+Math.sin(a)*radial*.72+Math.cos(a)*side*.72+.075*Math.sin(Math.PI*u)*(1-open*.25),
+              z:head.z+tier.depth+profile*.12+Math.cos(a)*si*.025
+            };
+            const shade=clamp(Math.floor((1-u)*2.2+profile*2.1+li*.55+(Math.sin(i*1.4+f.phase)+1)*.35),0,6);
+            const charIndex=(ri+i+li*2+(si===0?2:0))%glyphs.length;
+            glyph(p,glyphs[charIndex],petal[shade],14);
+          }
+        }
+      }
+    });
+    // Curled inner petals and champagne-toned centre.
+    for(let i=0;i<22;i++){
+      const a=i*2.399+now*.055, r=(.018+(i%6)*.018)*f.r*(.35+.65*open);
+      glyph({x:head.x+Math.cos(a)*r,y:head.y+Math.sin(a)*r*.65,z:head.z+.22},
+        ['*','+','x','@','%'][i%5],petal[3+(i%3)],13);
+    }
+    glyph({x:head.x,y:head.y,z:head.z+.29},'@',gold[1],14);
+    for(let i=0;i<9;i++){
+      const a=i*Math.PI*2/9;
+      glyph({x:head.x+Math.cos(a)*.095,y:head.y+Math.sin(a)*.067,z:head.z+.30},'.',gold[i%gold.length],12);
+    }
+  }
+
+  function drawNameRibbon(now){
+    const phrase='S A N Y A  ✦  S A N Y A  ✦  ';
+    nameLoops.forEach((loop,row)=>{
+      for(let i=0;i<phrase.length;i++){
+        const a=i*Math.PI*2/phrase.length+now*.075+loop.phase;
+        const p={
+          x:Math.sin(a)*loop.radius,
+          y:loop.y+Math.sin(a*2+now*.12)*.045,
+          z:Math.cos(a)*loop.radius
+        };
+        const front=clamp((p.z+1.85)/3.45,.18,.98);
+        const isLetter=phrase[i]!==' ';
+        const color=!isLetter?'#ad8294':(i%3===0?'#f0c9c9':(i%2?'#d998ad':'#bc718d'));
+        glyph(p,phrase[i],color,15,front);
+      }
+    });
+  }
+
+
+  function drawBouquetRibbon(now){
+    // A double-edged satin band spirals around the gathered stems.
+    const bandColors=['#f0c4cb','#e4a8b8','#f7d9d9','#c77e96'];
+    const turns=1.18, samples=82;
+    for(let edge=0;edge<2;edge++){
+      for(let i=0;i<samples;i++){
+        const u=i/(samples-1), a=u*Math.PI*2*turns+now*.018;
+        const radius=.72+edge*.055;
+        const p={
+          x:Math.cos(a)*radius,
+          y:-1.48+(u-.5)*.34+edge*.075,
+          z:Math.sin(a)*.67+.05
+        };
+        const ch=(i%7===0)?'*':(i%3===0?'=':'~');
+        glyph(p,ch,bandColors[(i+edge*2)%bandColors.length],17,.98);
+      }
+    }
+
+    // Front-facing bow: two loops, a central knot, and two flowing tails.
+    const bowZ=1.05;
+    for(let i=0;i<19;i++){
+      const u=i/18, a=u*Math.PI*2;
+      const left={x:-.10-Math.cos(a)*.30,y:-1.39+Math.sin(a)*.19,z:bowZ+.04*Math.sin(a)};
+      const right={x:.10+Math.cos(a)*.30,y:-1.39+Math.sin(a)*.19,z:bowZ+.04*Math.sin(a)};
+      glyph(left,['~','*','%','~'][i%4],'#f2c7ce',18,.98);
+      glyph(right,['~','*','%','~'][(i+2)%4],'#eab1bf',18,.98);
+    }
+    for(let i=0;i<8;i++){
+      glyph({x:(i-3.5)*.026,y:-1.39,z:1.16},i%2?'*':'@','#fff0d4',18,1);
+    }
+    // Long, folded ribbon tails drape down from the knot.
+    for(let i=0;i<15;i++){
+      const u=i/14;
+      glyph({x:-.10-u*.23+Math.sin(u*4)*.035,y:-1.48-u*.48,z:1.03-u*.10},
+        i%4===0?'*':(i%2?'\\':'/'),i%3===0?'#f7d9d9':'#d996a9',17,.96);
+      glyph({x:.10+u*.25+Math.sin(u*4+1)*.035,y:-1.48-u*.43,z:1.02-u*.10},
+        i%4===0?'*':(i%2?'/':'\\'),i%3===0?'#f7d9d9':'#d996a9',17,.96);
+    }
+    // Small inscription across the visible front of the ribbon.
+    const label='S A N Y A';
+    for(let i=0;i<label.length;i++){
+      glyph({x:(i-(label.length-1)/2)*.095,y:-1.49,z:1.205},
+        label[i],i%2?'#7a3c52':'#fff0dc',13,1);
+    }
+  }
+
+  function addFloatingPetal(){
+    if(floaters.length<24 && Math.random()<.18){
+      floaters.push({x:(Math.random()-.5)*4.4,y:2.15,z:(Math.random()-.5)*1.8,
+        vy:.34+Math.random()*.28,vx:(Math.random()-.5)*.15,phase:Math.random()*Math.PI*2,
+        char:Math.random()<.5?',':'.',color:petal[3+Math.floor(Math.random()*3)]});
+    }
+  }
+  function drawBackground(now){
+    const bg=ctx.createRadialGradient(W*.5,H*.43,8,W*.5,H*.5,Math.max(W,H)*.72);
+    bg.addColorStop(0,'#251723');bg.addColorStop(.45,'#150e18');bg.addColorStop(1,'#07060b');
+    ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+    for(const s of stars){
+      const alpha=.16+.48*(.5+.5*Math.sin(now*1.25+s.p));
+      ctx.globalAlpha=alpha;ctx.fillStyle='#d9b0bf';ctx.fillRect(s.x,s.y,s.r,s.r);
+    }
+    ctx.globalAlpha=1;
+  }
+  function render(nowMs){
+    // Keep animation time stable when a tab is throttled or briefly interrupted.
+    const frameDelta=lastFrame?Math.min((nowMs-lastFrame)/1000,.04):1/60;
+    lastFrame=nowMs;
+    elapsed+=frameDelta; // Growth and blooming still complete when reduced-motion is enabled.
+    const now=elapsed;
+    drawBackground(now);
+    items.length=0;
+    for(let i=0;i<flowers.length;i++)drawFlower(flowers[i],i,now);
+    drawBouquetRibbon(now);
+    drawNameRibbon(now);
+
+    if(!reduceMotion){
+      addFloatingPetal();
+      for(let i=floaters.length-1;i>=0;i--){
+        const p=floaters[i];p.y-=p.vy*frameDelta;p.x+=p.vx*frameDelta+Math.sin(now+p.phase)*.001;
+        if(p.y < -2.5){floaters.splice(i,1);continue;}
+        glyph(p,p.char,p.color,14,.82);
+      }
+    }
+
+    // Sort by camera depth; draw in a single lightweight text pass.
+    items.sort((a,b)=>a.z-b.z);
+    ctx.textAlign='center';ctx.textBaseline='middle';
+    let lastColor='',lastAlpha=-1,lastFont='';
+    for(const item of items){
+      if(item.color!==lastColor){ctx.fillStyle=item.color;lastColor=item.color;}
+      if(item.alpha!==lastAlpha){ctx.globalAlpha=item.alpha;lastAlpha=item.alpha;}
+      const font=`600 ${item.size.toFixed(1)}px ui-monospace,SFMono-Regular,Menlo,monospace`;
+      if(font!==lastFont){ctx.font=font;lastFont=font;}
+      ctx.fillText(item.ch,item.x,item.y);
+    }
+    ctx.globalAlpha=1;
+    requestAnimationFrame(render);
+  }
+
+  canvas.addEventListener('pointerdown',e=>{
+    dragging=true;lastPointer={x:e.clientX,y:e.clientY};canvas.classList.add('dragging');
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointermove',e=>{
+    if(!dragging)return;
+    const dx=e.clientX-lastPointer.x,dy=e.clientY-lastPointer.y;
+    yaw+=dx*.0065;pitch=clamp(pitch+dy*.0048,-.58,.58);
+    lastPointer={x:e.clientX,y:e.clientY};
+  });
+  function release(){dragging=false;canvas.classList.remove('dragging');}
+  canvas.addEventListener('pointerup',release);
+  canvas.addEventListener('pointercancel',release);
+  canvas.addEventListener('wheel',e=>{
+    e.preventDefault();zoom=clamp(zoom*(e.deltaY>0?.94:1.064),.76,1.42);
+  },{passive:false});
+  function resetView(){yaw=-.13;pitch=.08;zoom=1;}
+  document.getElementById('reset').addEventListener('click',resetView);
+  document.getElementById('bloom').addEventListener('click',()=>{
+    bloomEpoch=elapsed;floaters.length=0;
+  });
+  window.addEventListener('keydown',e=>{if(e.key.toLowerCase()==='r')resetView();});
+
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>
